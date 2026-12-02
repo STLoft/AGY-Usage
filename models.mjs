@@ -1,4 +1,5 @@
-const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const levels = EFFORT_LEVELS;
 export function modelGroups(models = []) {
     const groups = new Map();
     for (const model of models) {

@@ -1,201 +1,158 @@
+// Mock-server browser check: real panel, fake AGY Bridge API and fake SillyTavern page.
+// Usage: npm run test:browser  (uses Playwright Chromium, or installed Edge/Chrome with AGY_BROWSER_CHANNEL)
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { quotaPeriods } from '../floating.mjs';
-import { modelGroups, modelForm, resolveSelection } from '../models.mjs';
-import { chromium } from 'playwright';
 import { createRequire } from 'node:module';
+import { chromium } from 'playwright';
 const require = createRequire(import.meta.url);
-const userTheme = { main_text_color: '#2b1c30', italics_text_color: '#7a52d6', quote_text_color: '#1d1522', blur_tint_color: '#fffafd', custom_css: 'body{background:#b89070}.menu_button{background:#f7f1f7!important;color:#2b1c30!important}select{background:white!important;color:#2b1c30!important}' };
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const artifacts = path.join(root, 'artifacts'); await fs.mkdir(artifacts, { recursive: true });
-const models = [{ id: 'agy-default', name: 'AGY CLI 기본 모델' }, ...['neon', 'carbon'].flatMap(family => ['high', 'medium', 'low', ...(family === 'neon' ? ['xhigh'] : [])].map(level => ({ id: `gemini-4-${family}-${level}`, name: `Gemini 4 ${family[0].toUpperCase() + family.slice(1)} (${level[0].toUpperCase() + level.slice(1)})` }))), ...['low', 'medium', 'high'].map(level => ({ id: 'claude-opus-5-5-' + level, name: `Claude Opus 5.5 (${level})` })), { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' }];
-assert.deepEqual(modelGroups(models).map(value => value.name), ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Claude Opus 5.5', 'Orchestrator (Neon)']);
-assert.deepEqual(resolveSelection(models, 'gemini-4-neon', 'xhigh'), { defaultModel: 'gemini-4-neon-xhigh', thinkingLevel: 'xhigh' });
-assert.throws(() => resolveSelection(models, 'gemini-4-carbon', 'xhigh'));
-assert.equal(modelForm({ models, status: { defaultModel: 'gemini-4-neon-low', thinkingLevel: 'auto' } }).effort, 'low');
-assert.equal(modelForm({ models: [], status: null, modelSelection: null }).group, undefined);
-const status = { ok: true, available: true, active: 0, activeTasks: [], version: '2.0.1', cliVersion: '1.5.22', authState: 'ready', capabilities: { images: true }, defaultModel: 'gemini-4-neon-low', thinkingLevel: 'auto', canManage: true, apiUrl: 'http://127.0.0.1:7860/v1' };
-let imageMode = 'success', imageRequest, uploads = 0, historyValue = null;
-const fixturePng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=';
-let saved, unexpectedPosts = 0, quotaFailure = false, claudeMissing = false;
-const claudePool = { name: 'Claude and GPT models', buckets: [{ id: '3p-5h', window: '5h', remaining_fraction: .6 }, { id: '3p-weekly', window: 'weekly', remaining_fraction: .7 }] };
-assert.deepEqual(quotaPeriods({ data: { groups: [claudePool, { name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: .9 }] }] } }).values, { '5h': 90 });
-assert.deepEqual(quotaPeriods({ data: { groups: [claudePool] } }, 'claude-gpt').values, { '5h': 60, '7d': 70 });
-assert.deepEqual(quotaPeriods({ data: { groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: .9 }] }] } }, 'claude-gpt').values, {});
-const fixture = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{--SmartThemeBodyColor:#e8e7e4;--SmartThemeEmColor:#a3a09a;--SmartThemeQuoteColor:#c7ac85;--SmartThemeBlurTintColor:#242322}code{color:rgba(255,255,255,.7);background:#000b}body{font:16px system-ui;background:#181817;color:#eee}.inline-drawer-content{max-width:700px}.menu_button{width:32px}#extensionsMenu{cursor:pointer}</style><link rel="stylesheet" href="/fa.css"><link rel="stylesheet" href="/ui/tasks.css"><div hidden><select id="main_api"><option>openai</option></select><select id="chat_completion_source"><option>custom</option></select><input id="custom_api_url_text"><input id="custom_model_id"><select id="sd_source"><option>auto</option></select><input id="sd_auto_url"></div><div id="extensionsMenu"></div><div id="extensions_settings2"></div><script src="/jquery.js"></script><script>window.ctxData={characterId:0,groupId:null,chatId:'fixture',name2:'테스트',chat:[],eventTypes:{},eventSource:{emit:async()=>{}},getRequestHeaders:()=>({'Content-Type':'application/json'}),addOneMessage:()=>{},saveChat:async()=>{}};window.SillyTavern={getContext:()=>window.ctxData};window.toastr={success:()=>{},error:()=>{}};</script><script type="module" src="/ui/index.js"></script>`;
+
+const models = [{ id: 'agy-default', name: 'AGY CLI 기본 모델' },
+    ...['low', 'medium', 'high', 'xhigh'].map(level => ({ id: 'gemini-4-neon-' + level, name: `Gemini 4 Neon (${level})` })),
+    ...['low', 'medium', 'high'].map(level => ({ id: 'claude-opus-5-5-' + level, name: `Claude Opus 5.5 (${level})` })), { id: 'gemini-pro-orchestrator', name: 'Orchestrator' }];
+const status = { ok: true, available: true, active: 0, activeTasks: [], version: '2.1.3', cliVersion: '1.5.22', authState: 'ready', capabilities: { images: true },
+    defaultModel: 'gemini-4-neon-low', thinkingLevel: 'low', canManage: true, apiUrl: 'http://127.0.0.1:7860/v1' };
+const now = Date.now(), at = ms => new Date(now - ms).toISOString();
+const history = [
+    { at: at(60000), source: 'profile', kind: 'draft', model: 'gemini-4-neon-high', durationMs: 9000, success: true, promptTokens: 12400, completionTokens: 820, thinkingTokens: 310, cachedTokens: 9000, totalTokens: 13530 },
+    { at: at(3 * 3600000), source: 'profile', kind: 'draft', model: 'claude-opus-5-5-low', durationMs: 6000, success: false, error: '선택한 모델의 서버 용량 부족 (HTTP 503)' },
+    { at: at(30 * 3600000), source: 'profile', kind: 'image', model: 'gemini-4-neon-high', durationMs: 44000, success: true, promptTokens: 900, completionTokens: 40, totalTokens: 940 },
+    { at: at(10 * 86400000), source: 'profile', kind: 'draft', model: 'gemini-4-neon-low', durationMs: 4000, success: true, promptTokens: 5000, completionTokens: 300, totalTokens: 5300 },
+];
+const claudePool = { name: 'Claude and GPT models', buckets: [{ id: '3p-5h', window: '5h', remaining_fraction: .6, reset_time: new Date(now + 2 * 3600000).toISOString() }, { id: '3p-weekly', window: 'weekly', remaining_fraction: .3 }] };
+const quota = { ok: true, data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: .99 }, { window: '5h', remaining_fraction: .9, reset_time: new Date(now + 3600000).toISOString() }] }, claudePool] } };
+let saved = [];
+
+const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>:root{--SmartThemeBodyColor:#e8e7e4;--SmartThemeEmColor:#a3a09a;--SmartThemeQuoteColor:#c7ac85;--SmartThemeBlurTintColor:#242322}
+body{font:16px system-ui;background:#181817;color:#eee}.menu_button{cursor:pointer;border:1px solid #555;border-radius:6px;padding:4px 8px;background:#2a2a28;color:inherit}
+.text_pole{background:#111;color:#eee;border:1px solid #555;border-radius:5px}#extensions_settings2{max-width:520px}</style>
+<link rel="stylesheet" href="/fa.css"><link rel="stylesheet" href="/ui/tasks.css">
+<div hidden><select id="main_api"><option>openai</option></select><select id="chat_completion_source"><option>custom</option></select><input id="custom_api_url_text"><input id="custom_model_id">
+<select id="sd_source"><option>auto</option></select><input id="sd_auto_url"><select id="connection_profiles"><option value="a">a</option><option value="b">b</option></select></div>
+<div id="extensionsMenu"></div><div id="extensions_settings2"></div><script src="/jquery.js"></script>
+<script type="module">
+import { mount } from '/ui/panel.mjs?v=test';
+import { createProfiles, installProfileRequests } from '/ui/profiles.mjs?v=test';
+const url = 'http://127.0.0.1:7860/v1';
+const context = window.ctx = { extensionSettings: { connectionManager: { selectedProfile: 'a', profiles: [
+    { id: 'a', name: '일상 대화', mode: 'cc', api: 'custom', 'api-url': url, model: 'gemini-4-neon-low' },
+    { id: 'b', name: '긴 서사', mode: 'cc', api: 'custom', 'api-url': url, model: 'claude-opus-5-5-high' },
+    { id: 'c', name: '다른 API', mode: 'cc', api: 'custom', 'api-url': 'https://example.com/v1', model: 'x' }] } }, writes: 0, saveSettingsDebounced() { this.writes++; } };
+const $f = id => document.getElementById(id);
+const connection = () => ({ main: $f('main_api').value, source: $f('chat_completion_source').value, url: $f('custom_api_url_text').value, model: $f('custom_model_id').value });
+$f('custom_api_url_text').value = url; $f('custom_model_id').value = 'gemini-4-neon-low';
+const listeners = new Map(), eventSource = { on: (n, f) => listeners.set(n, [...(listeners.get(n) || []), f]), removeListener: (n, f) => listeners.set(n, (listeners.get(n) || []).filter(x => x !== f)), emit: (n, ...a) => (listeners.get(n) || []).forEach(f => f(...a)) };
+const eventTypes = { CHAT_COMPLETION_SETTINGS_READY: 'ready', CONNECTION_PROFILE_LOADED: 'loaded' };
+const profiles = createProfiles({ getContext: () => context, getConnection: connection,
+    activate: async id => { context.extensionSettings.connectionManager.selectedProfile = id; $f('custom_model_id').value = context.extensionSettings.connectionManager.profiles.find(p => p.id === id).model; setTimeout(() => eventSource.emit('loaded'), 30); await new Promise(r => setTimeout(r, 40)); },
+    connect: (_u, model) => { $f('custom_model_id').value = model; } });
+installProfileRequests({ profiles, eventSource, eventTypes });
+window.emitReady = data => { eventSource.emit('ready', data); return data; };
+const api = async (route, body) => { const res = await fetch('/api/plugins/ag-bridge' + route, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); const data = await res.json(); if (!res.ok || data.ok === false) throw new Error(data.error); return data; };
+const connect = (u, model) => { $f('custom_api_url_text').value = u; $f('custom_model_id').value = model; };
+const connectImage = u => { $f('sd_auto_url').value = u; };
+window.panel = mount({ api, connect, connectImage, profiles });
+</script>`;
+
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const json = value => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value)); };
-    if (url.pathname === '/') return res.end(fixture);
+    if (url.pathname === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); return res.end(page); }
     if (url.pathname === '/fa.css') { res.setHeader('Content-Type', 'text/css'); return res.end(await fs.readFile(require.resolve('@fortawesome/fontawesome-free/css/all.min.css'))); }
-    if (/^\/webfonts\/[a-zA-Z0-9-]+\.(?:woff2|ttf)$/.test(url.pathname)) { res.setHeader('Content-Type', url.pathname.endsWith('.woff2') ? 'font/woff2' : 'font/ttf'); return res.end(await fs.readFile(path.join(path.dirname(require.resolve('@fortawesome/fontawesome-free/css/all.min.css')), '..', 'webfonts', path.basename(url.pathname)))); }
+    if (/^\/webfonts\/[a-zA-Z0-9-]+\.(?:woff2|ttf)$/.test(url.pathname)) { res.setHeader('Content-Type', 'font/woff2'); return res.end(await fs.readFile(path.join(path.dirname(require.resolve('@fortawesome/fontawesome-free/css/all.min.css')), '..', 'webfonts', path.basename(url.pathname)))); }
     if (url.pathname === '/jquery.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(await fs.readFile(require.resolve('jquery/dist/jquery.min.js'))); }
-    if (/^\/ui\/[a-z-]+\.(?:js|mjs|css)$/.test(url.pathname)) { res.setHeader('Content-Type', url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript'); return res.end(await fs.readFile(path.join(root, url.pathname.replace(/^\/ui\//, '')))); }
+    if (/^\/ui\/[a-z-]+\.(?:js|mjs|css)$/.test(url.pathname)) { res.setHeader('Content-Type', url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript'); return res.end(await fs.readFile(path.join(root, path.basename(url.pathname)))); }
     if (url.pathname.endsWith('/status')) return json(status);
-    if (url.pathname.endsWith('/models')) return json({ ok: true, models });
-    if (url.pathname.endsWith('/usage')) return json({ ok: true, history: historyValue || [{ at: new Date().toISOString(), source: 'profile', model: 'gemini-4-neon-low', durationMs: 6000, success: false, error: '선택한 모델의 서버 용량 부족 (HTTP 503)' }] });
-    if (url.pathname.endsWith('/quota')) return json(quotaFailure ? { ok: true, error: '잔량 조회 실패' } : { ok: true, data: { groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: .9 }, { window: 'weekly', remaining_fraction: .99 }] }, ...(claudeMissing ? [] : [claudePool])] } });
-    if (req.method === 'POST' && url.pathname.endsWith('/settings')) { let raw = ''; for await (const chunk of req) raw += chunk; saved = JSON.parse(raw); Object.assign(status, saved); return json(status); }
-    if (url.pathname.endsWith('/images/generate')) {
-        let raw = ''; for await (const chunk of req) raw += chunk; imageRequest = JSON.parse(raw);
-        res.writeHead(200, { 'Content-Type': 'application/x-ndjson' }); res.write(JSON.stringify({ type: 'started', id: 'image-fixture' }) + '\n');
-        const timer = setTimeout(() => {
-            if (imageMode === 'hold') return;
-            res.end(JSON.stringify(imageMode === 'failure' ? { type: 'error', error: '이미지 생성 실패 (fixture)' } : { type: 'result', images: [{ format: 'png', mime: 'image/png', data: fixturePng, width: 1, height: 1 }] }) + '\n');
-        }, 200); res.once('close', () => clearTimeout(timer)); return;
-    }
-    if (url.pathname === '/api/images/upload') { for await (const chunk of req) {} uploads++; return setTimeout(() => json({ path: '/user/images/fixture.png' }), 120); }
-    if (url.pathname.endsWith('/tasks/cancel')) return json({ ok: true });
-    if (req.method === 'POST') unexpectedPosts++;
-    res.statusCode = 404; res.end();
+    if (url.pathname.endsWith('/models')) return json({ ok: true, models, fetchedAt: new Date().toISOString() });
+    if (url.pathname.endsWith('/usage')) return json({ ok: true, history });
+    if (url.pathname.endsWith('/quota')) return json(quota);
+    if (req.method === 'POST' && url.pathname.endsWith('/settings')) { let raw = ''; for await (const chunk of req) raw += chunk; saved.push(JSON.parse(raw)); Object.assign(status, JSON.parse(raw)); return json(status); }
+    res.statusCode = 404; res.end('{}');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ headless: true }); const checks = ['model family grouping and actual effort variant mapping'];
+const channel = process.env.AGY_BROWSER_CHANNEL;
+const browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
+const checks = [];
 try {
-    for (const viewport of [{ width: 1200, height: 900 }, { width: 390, height: 844 }, { width: 1280, height: 960 }]) {
-        Object.assign(status, { defaultModel: 'gemini-4-neon-low', thinkingLevel: 'auto' });
-        const page = await browser.newPage({ viewport });
-        await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
-        const errors = [];
-        page.on('pageerror', error => errors.push(error.message));
-        await page.goto(base);
-        if (viewport.width === 1280) {
-            await page.addStyleTag({ content: userTheme.custom_css || '' });
-            await page.evaluate(theme => { for (const [key, value] of Object.entries({ SmartThemeBodyColor: theme.main_text_color, SmartThemeEmColor: theme.italics_text_color, SmartThemeQuoteColor: theme.quote_text_color, SmartThemeBlurTintColor: theme.blur_tint_color })) document.documentElement.style.setProperty('--' + key, value); document.body.style.fontSize = '20px'; }, userTheme);
-        }
-        await page.waitForFunction(() => document.querySelector('#ag_float')?.textContent.includes('90%'));
-        assert.equal(await page.locator('#ag_float').textContent(), '5h90%·7d99%');
-        await page.locator('#ag_float').click(); await page.locator('#ag_overlay[open]').waitFor();
-        assert.deepEqual(await page.locator('[data-ag-tab]').allTextContents(), ['현황', '연결 설정']);
-        assert.equal(await page.locator('[data-ag-page="write"], [data-ag-cli="reply"]').count(), 0);
-        assert.match(await page.locator('.ag-live-monitor').textContent(), /503/);
-        assert.equal(await page.locator('[data-section="image"], [data-ag-image], #ag_image_prompt').count(), 0);
-        assert.equal(await page.locator('[data-section="history"]').evaluate(element => element.open), false);
-        await page.locator('[data-section="history"] summary').click();
-        assert.match(await page.locator('.ag-retention-note').textContent(), /1,000건.*기간 제한 없음/);
-        checks.push('two tabs, no standalone image UI and collapsed request history ' + viewport.width);
-        const modalWidth = (await page.locator('#ag_overlay').boundingBox()).width;
-        assert.ok(Math.abs(modalWidth - (viewport.width > 480 ? 540 : viewport.width - 12)) <= 1);
-        checks.push('Codex-sized desktop dialog and unchanged mobile width ' + viewport.width);
-        assert.equal(await page.locator('#ag_cli_close').getAttribute('aria-label'), '닫기');
-        assert.equal(await page.locator('#ag_cli_close .fa-xmark').count(), 1);
-        assert.equal(await page.locator('[data-ag-cli="refresh"] .fa-rotate-right').count(), 1);
-        assert.equal(await page.locator('[data-ag-cli="refresh"]').getAttribute('aria-label'), '새로고침');
-        await page.locator('[data-ag-tab="settings"]').click();
-        const selectSizes = await page.evaluate(() => { const body = getComputedStyle(document.querySelector('#ag_usage_panel')).fontSize; return [...document.querySelectorAll('#ag_usage_panel select')].map(element => ({ size: getComputedStyle(element).fontSize, body })); });
-        assert.ok(selectSizes.every(value => value.size === value.body), JSON.stringify(selectSizes));
-        checks.push('select text matches panel body font size ' + viewport.width);
-        assert.deepEqual(await page.locator('#ag_cli_model option').allTextContents(), ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Claude Opus 5.5', 'Orchestrator (Neon)']);
-        assert.equal(await page.locator('#ag_cli_model').inputValue(), 'gemini-4-neon');
-        assert.equal(await page.locator('#ag_cli_effort').inputValue(), 'low');
-        assert.doesNotMatch(await page.locator('[data-ag-page="settings"]').textContent(), /기본/);
-        await page.locator('#ag_cli_effort').selectOption('xhigh'); await page.locator('[data-ag-cli="save"]').click();
-        await page.waitForFunction(() => document.querySelector('#ag_cli_effort').value === 'xhigh' && !document.querySelector('[role="alert"]'));
-        assert.deepEqual(saved, { defaultModel: 'gemini-4-neon-xhigh', thinkingLevel: 'xhigh' });
-        await page.locator('#ag_cli_model').selectOption('gemini-4-carbon');
-        assert.equal(await page.locator('#ag_cli_effort option[value="xhigh"]').count(), 0);
-        assert.equal(await page.locator('#ag_cli_effort').inputValue(), 'high');
-        await page.locator('#ag_cli_effort').selectOption('medium');
-        await page.locator('[data-ag-cli="connect"]').click();
-        await page.waitForFunction(() => document.querySelector('#custom_model_id').value === 'gemini-4-carbon-medium').catch(async error => { console.log(JSON.stringify({ uiError: await page.locator('[role="alert"]').allTextContents(), selected: await page.locator('#ag_cli_model').inputValue(), effort: await page.locator('#ag_cli_effort').inputValue(), saved })); throw error; });
-        assert.equal(await page.locator('#custom_api_url_text').inputValue(), status.apiUrl);
-        assert.deepEqual(saved, { defaultModel: 'gemini-4-carbon-medium', thinkingLevel: 'medium' });
-        checks.push('model and effort resolve to valid profile ID ' + viewport.width);
-        assert.equal(await page.locator('.ag-endpoint-row').count(), 2);
-        assert.doesNotMatch(await page.locator('.ag-connections').textContent(), /번역|챗시폰|참메모리/);
-        const ratios = await page.evaluate(() => {
-            const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1; const c = canvas.getContext('2d');
-            const rgba = value => { c.clearRect(0, 0, 1, 1); c.fillStyle = value; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].map((v, i) => i === 3 ? v / 255 : v); };
-            const lum = a => a.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
-            const bg = rgba(getComputedStyle(document.querySelector('#ag_usage_panel')).getPropertyValue('--ag-panel'));
-            return ['#ag_cli_model', '#ag_cli_effort', '.ag-connections .ag-note', '#ag_chat_url', '#ag_image_url', '.ag-topline .ag-note', '[data-ag-cli="connect"]', '#ag_cli_close'].map(selector => {
-                const st = getComputedStyle(document.querySelector(selector)), fg = rgba(st.webkitTextFillColor || st.color), own = rgba(st.backgroundColor);
-                const surface = own.slice(0, 3).map((v, i) => v * own[3] + bg[i] * (1 - own[3]));
-                const a = lum(fg), b = lum(surface); return { selector, ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) };
-            });
-        });
-        assert.ok(ratios.every(value => value.ratio >= 4.5), JSON.stringify(ratios));
-        checks.push('text contrast at least 4.5:1 ' + viewport.width);
-        await page.screenshot({ path: path.join(artifacts, 'settings-' + viewport.width + '.png') });
-        await page.locator('#ag_cli_close').click();
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        const box = await page.locator('#ag_float').boundingBox();
-        await page.mouse.move(box.x + 20, box.y + 10); await page.mouse.down(); await page.mouse.move(65, 90, { steps: 8 }); await page.mouse.up();
-        assert.equal(await page.locator('#ag_overlay[open]').count(), 0);
-        const moved = await page.locator('#ag_float').boundingBox(); await page.reload(); await page.locator('#ag_float').waitFor();
-        const restored = await page.locator('#ag_float').boundingBox(); assert.ok(Math.abs(moved.x - restored.x) <= 2 && Math.abs(moved.y - restored.y) <= 2);
-        assert.deepEqual(errors, []); checks.push('drag persists and mobile layout fits ' + viewport.width); await page.close();
+    for (const viewport of [{ width: 1280, height: 960 }, { width: 390, height: 844 }]) {
+        const mobile = viewport.width < 500;
+        const p = await browser.newPage({ viewport, deviceScaleFactor: mobile ? 2 : 1 });
+        const errors = []; p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
+        await p.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+        await p.goto(base);
+        await p.waitForFunction(() => /5h 90% · 7d 99%/.test(document.querySelector('#ag_menu_item .ag-menu-val')?.textContent || ''));
+        checks.push('wand menu shows 5h/7d remaining for the selected pool');
+        await p.locator('#ag_menu_item').click();
+        await p.locator('.ag-model').first().waitFor();
+        const box = await p.locator('#ag_overlay').boundingBox();
+        if (!mobile) assert.equal(Math.round(box.width), 540); else assert.ok(box.width <= viewport.width - 20);
+        // 기간 카드 → 요청별 표 (Codex Usage와 같은 동작)
+        assert.equal(await p.locator('.ag-table').count(), 0);
+        await p.locator('[data-history="7d"]').click();
+        assert.equal(await p.locator('.ag-table tbody tr').count(), 3);
+        assert.match(await p.locator('.ag-sum').textContent(), /입력 13,300.*출력 860/);
+        assert.equal(await p.locator('[data-history="7d"]').getAttribute('aria-expanded'), 'true');
+        await p.locator('[data-history="all"]').click();
+        assert.equal(await p.locator('.ag-table tbody tr').count(), 4);
+        assert.equal(await p.locator('.ag-table tr.fail').count(), 1);
+        checks.push('period cards open a per-request table, switch period and highlight failures');
+        await p.screenshot({ path: path.join(artifacts, `usage-${viewport.width}.png`) });
+        await p.locator('[data-history="all"]').click();
+        assert.equal(await p.locator('.ag-table').count(), 0);
+        // 모델 목록 → 연결 입력 + 기본 저장
+        await p.locator('.ag-model', { hasText: 'Claude Opus 5.5' }).click();
+        await p.waitForFunction(() => document.getElementById('custom_model_id').value.startsWith('claude-opus-5-5-'));
+        assert.equal(await p.inputValue('#custom_model_id'), 'claude-opus-5-5-low');
+        await p.selectOption('#ag-model-effort', 'high');
+        await p.waitForFunction(() => document.getElementById('custom_model_id').value === 'claude-opus-5-5-high');
+        assert.deepEqual(saved.at(-1), { defaultModel: 'claude-opus-5-5-high', thinkingLevel: 'high' });
+        checks.push('model list click and effort select fill the connection and save the bridge default');
+        // 연결 프로필별 저장
+        await p.locator('details[data-section="settings"] > summary').click();
+        assert.deepEqual(await p.locator('#ag-profile option:not([disabled])').allTextContents(), ['일상 대화', '긴 서사']);
+        await p.selectOption('#ag-profile', 'b');
+        await p.waitForFunction(() => !document.querySelector('#ag-profile')?.disabled && document.getElementById('custom_model_id').value === 'claude-opus-5-5-high');
+        assert.equal(await p.inputValue('#ag-profile-model'), 'claude-opus-5-5');
+        assert.equal(await p.inputValue('#ag-profile-effort'), 'high');
+        await p.selectOption('#ag-profile-model', 'gemini-4-neon');
+        await p.selectOption('#ag-profile-effort', 'xhigh');
+        await p.locator('[data-action="profile-save"]').click();
+        const stored = await p.evaluate(() => window.ctx.extensionSettings.connectionManager.profiles[1]);
+        assert.equal(stored.model, 'gemini-4-neon-xhigh'); assert.deepEqual(stored.agyUsage, { model: 'gemini-4-neon-xhigh', effort: 'xhigh' });
+        assert.equal(await p.inputValue('#custom_model_id'), 'gemini-4-neon-xhigh');
+        assert.match(await p.locator('.ag-profile-active').textContent(), /긴 서사.*gemini-4-neon-xhigh.*xhigh/);
+        const body = await p.evaluate(() => JSON.parse(window.emitReady({ chat_completion_source: 'custom', custom_url: 'http://127.0.0.1:7860/v1', model: 'gemini-4-neon-xhigh', custom_include_body: '' }).custom_include_body));
+        assert.deepEqual(body, { agy_bridge: { effort: 'xhigh' } });
+        checks.push('profile select switches profile; save stores model+effort on that profile and the request carries it');
+        // 플로팅 그룹 선택
+        await p.selectOption('#ag_cli_float_group', 'claude-gpt');
+        await p.waitForFunction(() => /5h 60% · 7d 30%/.test(document.querySelector('#ag_menu_item .ag-menu-val').textContent));
+        assert.match(await p.locator('#ag_float').textContent(), /60%.*30%/);
+        checks.push('floating/menu follow the Claude·GPT shared pool');
+        await p.locator('.ag-modal-body').evaluate(el => { el.scrollTop = 0; });
+        await p.screenshot({ path: path.join(artifacts, `top-${viewport.width}.png`) });
+        await p.locator('details[data-section="settings"]').scrollIntoViewIfNeeded();
+        await p.screenshot({ path: path.join(artifacts, `settings-${viewport.width}.png`) });
+        await p.locator('#ag_cli_close').click();
+        assert.equal(await p.locator('#ag_overlay').evaluate(el => el.open), false);
+        // 저장된 잔량이 있는 상태로 다시 불러와도 바로 표시돼야 한다.
+        await p.reload();
+        await p.waitForFunction(() => /5h 60% · 7d 30%/.test(document.querySelector('#ag_menu_item .ag-menu-val')?.textContent || ''));
+        await p.locator('#ag_menu_item').click();
+        await p.locator('.ag-q-label').first().waitFor();
+        assert.deepEqual((await p.locator('.ag-qgroup').first().locator('.ag-q-label').allTextContents()), ['5시간', '주간']);
+        await p.locator('#ag_cli_close').click();
+        checks.push('reload with cached quota renders immediately');
+        assert.deepEqual(errors, []);
+        await p.evaluate(() => localStorage.clear());
+        await p.close();
+        checks.push(`no console errors at ${viewport.width}px`);
     }
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } }); await page.goto(base);
-    await page.locator('[data-ag-tab="settings"]').click();
-    await page.locator('#ag_cli_floating').uncheck(); await page.reload(); await page.locator('[data-ag-tab="settings"]').click();
-    assert.equal(await page.locator('#ag_float').isHidden(), true); assert.equal(await page.locator('#ag_cli_floating').isChecked(), false);
-    await page.locator('#ag_cli_float_period').selectOption('5h'); await page.locator('#ag_cli_floating').check();
-    await page.waitForFunction(() => document.querySelector('#ag_float').textContent === '5h90%');
-    checks.push('floating visibility and period preferences persist');
-    await page.locator('#ag_float').focus(); await page.keyboard.press('Enter'); await page.locator('#ag_overlay[open]').waitFor();
-    quotaFailure = true; await page.locator('[data-ag-cli="quota"]').click();
-    await page.waitForFunction(() => document.querySelector('#ag_float').classList.contains('is-stale'));
-    assert.match(await page.locator('#ag_float').textContent(), /90%/); assert.match(await page.locator('#ag_float').getAttribute('title'), /마지막 성공 값/);
-    quotaFailure = false; await page.locator('[data-ag-cli="quota"]').click(); await page.waitForFunction(() => !document.querySelector('#ag_float').classList.contains('is-stale'));
-    checks.push('failed quota refresh retains and marks last value then recovers');
-    status.active = 1; status.activeTasks = [{ id: 'fixture', source: 'profile', model: 'gemini-4-carbon-medium', startedAt: new Date(Date.now() - 65000).toISOString(), phase: 'writing' }];
-    await page.waitForFunction(() => document.querySelector('.ag-live-monitor').textContent.includes('답변 작성 중'), null, { timeout: 8000 });
-    assert.match(await page.locator('.ag-live-monitor').textContent(), /1분/); checks.push('profile progress and elapsed time update');
-    await page.locator('[data-ag-tab="settings"]').click(); await page.locator('#ag_cli_model').selectOption('claude-opus-5-5'); await page.locator('#ag_cli_effort').selectOption('low');
-    await page.locator('#ag_cli_effort').focus();
-    const before = await page.locator('.ag-sync-note').textContent();
-    await page.waitForTimeout(5200);
-    assert.equal(await page.locator('#ag_cli_model').inputValue(), 'claude-opus-5-5'); assert.equal(await page.locator('#ag_cli_effort').inputValue(), 'low');
-    assert.equal(await page.locator('#ag_cli_effort').evaluate(element => element === document.activeElement), true);
-    checks.push('status polling preserves unsaved model and reasoning choices');
-    await page.locator('#ag_cli_float_period').selectOption('both');
-    const beforeGroupChange = await page.locator('#ag_float').boundingBox();
-    await page.locator('#ag_cli_float_group').selectOption('claude-gpt');
-    await page.waitForFunction(() => document.querySelector('#ag_float').textContent === '5h60%·7d70%');
-    assert.match(await page.locator('#ag_float').getAttribute('title'), /Claude and GPT/);
-    const afterGroupChange = await page.locator('#ag_float').boundingBox();
-    assert.ok(Math.abs(beforeGroupChange.y - afterGroupChange.y) <= 1);
-    checks.push('selected Claude/GPT shared pool replaces Gemini values without moving the floating display');
-    await page.reload(); await page.locator('[data-ag-tab="settings"]').click();
-    assert.equal(await page.locator('#ag_cli_float_group').inputValue(), 'claude-gpt');
-    await page.waitForFunction(() => document.querySelector('#ag_float').textContent === '5h60%·7d70%');
-    checks.push('quota group selection persists across reload');
-    await page.locator('#ag_cli_float_period').selectOption('5h');
-    assert.equal(await page.locator('#ag_float').textContent(), '5h60%');
-    checks.push('period selection uses the selected quota group');
-    claudeMissing = true; await page.locator('[data-ag-tab="status"]').click(); await page.locator('[data-ag-cli="quota"]').click();
-    await page.waitForFunction(() => document.querySelector('#ag_float').textContent === '5h—');
-    assert.match(await page.locator('#ag_float').getAttribute('title'), /정보 없음/);
-    checks.push('missing selected quota is unknown rather than another provider remaining balance');
-    claudeMissing = false; await page.locator('[data-ag-cli="quota"]').click();
-    await page.waitForFunction(() => document.querySelector('#ag_float').textContent === '5h60%');
-    await page.locator('[data-ag-tab="settings"]').click(); await page.locator('#ag_cli_float_group').selectOption('gemini');
-    assert.equal(await page.locator('#ag_float').textContent(), '5h90%');
-    checks.push('switching back restores Gemini balance');
-    await page.locator('[data-ag-cli="image-connect"]').click();
-    assert.equal(await page.locator('#sd_source').inputValue(), 'auto'); assert.equal(await page.locator('#sd_auto_url').inputValue(), 'http://127.0.0.1:7860');
-    checks.push('native image extension connection remains available without a generation panel');
-    const now = Date.now();
-    historyValue = Array.from({ length: 12 }, (_, index) => ({ at: new Date(now - (index === 10 ? 6 * 3600000 : index === 11 ? 8 * 86400000 : 1000)).toISOString(), model: 'fixture', success: true, totalTokens: index === 10 ? 200 : index === 11 ? 300 : 100 }));
-    await page.locator('[data-ag-tab="status"]').click(); await page.locator('[data-ag-cli="refresh"]').click();
-    await page.waitForFunction(() => document.querySelector('.ag-history-count').textContent === '12건');
-    assert.deepEqual(await page.locator('.ag-usage-stat b').allTextContents(), ['1,000', '1,200', '1,500']);
-    assert.equal(await page.locator('.ag-live-history article').count(), 8);
-    checks.push('usage cards respect 5-hour and 7-day boundaries and show only 8 recent requests');
-    await page.locator('[data-section="history"] summary').click();
-    assert.equal(await page.locator('[data-section="history"]').evaluate(element => element.open), true);
-    await page.locator('[data-ag-tab="settings"]').click(); await page.locator('[data-ag-tab="status"]').click();
-    assert.equal(await page.locator('[data-section="history"]').evaluate(element => element.open), true);
-    checks.push('expanded history stays open across tab renders');
-    await page.screenshot({ path: path.join(artifacts, 'compact-status-mobile.png') });
-    assert.equal(uploads, 0); assert.equal(imageRequest, undefined);
-    checks.push('usage UI sends no image generation or upload requests');
-    await page.close();
-    assert.equal(unexpectedPosts, 0); checks.push('no unrelated generation or data mutation endpoints requested');
-    console.log(JSON.stringify({ checks, count: checks.length }, null, 2));
-} finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+    console.log(checks.map(check => '✔ ' + check).join('\n'));
+} finally { await browser.close(); server.close(); }
